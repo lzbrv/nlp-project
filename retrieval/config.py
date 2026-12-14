@@ -16,6 +16,9 @@ class DataConfig:
     split: str = "random"                 # random | novel_premises
     max_train_examples: Optional[int] = None
     val_limit: Optional[int] = 2000       # val steps used for checkpoint selection
+    # Validation/test always rank accessible premises when processed/imports.json
+    # exists. This also draws training negatives from them (ReProver does; slower).
+    accessible_negatives: bool = False
 
 
 @dataclass

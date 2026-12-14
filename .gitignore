@@ -17,6 +17,7 @@ checkpoints/
 # Retriever experiment outputs (see retrieval/, configs/)
 runs/
 runs_smoke/
+runs_bm25/
 *.safetensors
 .venv/
 venv/

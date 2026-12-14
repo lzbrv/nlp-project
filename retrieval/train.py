@@ -146,12 +146,18 @@ def train(cfg: Config, resume: bool = False, max_steps_override: Optional[int] =
 
     from .model import DualEncoder
     corpus = Corpus.load(cfg.data.root)
+    # Validation ranks accessible premises (if processed/imports.json exists);
+    # training negatives come from them only if data.accessible_negatives.
     accessible = AccessibleIndex.load(cfg.data.root, corpus)
+    train_accessible = AccessibleIndex.load(cfg.data.root, corpus,
+                                            use_imports=cfg.data.accessible_negatives)
     train_ex, train_stats = load_examples(split_path(cfg.data.root, cfg.data.split, "train"),
                                           corpus, cfg.data.max_train_examples)
     val_ex, val_stats = load_examples(split_path(cfg.data.root, cfg.data.split, "val"),
                                       corpus, cfg.data.val_limit)
-    logger.log({"event": "data", "corpus": len(corpus), "train": train_stats, "val": val_stats})
+    logger.log({"event": "data", "corpus": len(corpus), "train": train_stats, "val": val_stats,
+                "val_candidates": "all" if accessible.is_all_premises else "accessible",
+                "train_negatives_from": "all" if train_accessible.is_all_premises else "accessible"})
 
     start_from = run_dir / "last" if resume and (run_dir / "last").exists() else cfg.model.name
     model = DualEncoder.from_pretrained(str(start_from), cfg.model.max_len).to(device)
@@ -159,7 +165,7 @@ def train(cfg: Config, resume: bool = False, max_steps_override: Optional[int] =
 
     sampler = NegativeSampler(corpus, cfg.negatives.strategy, cfg.negatives.num_negatives,
                               cfg.negatives.num_in_file)
-    dataset = PairDataset(train_ex, sampler, accessible, cfg.seed)
+    dataset = PairDataset(train_ex, sampler, train_accessible, cfg.seed)
     opt = torch.optim.AdamW(model.parameters(), lr=tc.lr, weight_decay=tc.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(tc.warmup_steps, total_steps))
 

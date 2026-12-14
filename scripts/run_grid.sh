@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Full ablation: {random, novel_premises} x {in_file, random} x seeds,
-# then test-set evaluation of every run's best checkpoint.
+# then test-set evaluation of every run's best checkpoint, ranking accessible
+# premises (eval_<split>_test) and all premises (eval_<split>_test_allprem).
 #   SEEDS="0 1 2" CONFIG=configs/base.yaml scripts/run_grid.sh [extra --set overrides]
 set -euo pipefail
 CONFIG=${CONFIG:-configs/base.yaml}
@@ -16,8 +17,10 @@ for split in random novel_premises; do
         python -m retrieval.train --config "$CONFIG" $resume \
           --set data.split=$split negatives.strategy=$neg seed=$seed "$@"
       fi
-      [ -f "runs/$run/eval_${split}_test/metrics.json" ] || \
-        python -m retrieval.evaluate --run-dir "runs/$run" --part test
+      if [ ! -f "runs/$run/eval_${split}_test/metrics.json" ] || \
+         [ ! -f "runs/$run/eval_${split}_test_allprem/metrics.json" ]; then
+        python -m retrieval.evaluate --run-dir "runs/$run" --part test --candidates both
+      fi
     done
   done
 done

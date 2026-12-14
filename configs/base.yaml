@@ -9,6 +9,7 @@ data:
   split: random            # random | novel_premises
   max_train_examples: null
   val_limit: 2000          # val steps used for checkpoint selection
+  accessible_negatives: false  # true = sample negatives from accessible premises only
 model:
   name: google/byt5-small
   max_len: 1024            # bytes; lower (e.g. 512) if you hit OOM

@@ -15,8 +15,8 @@ negatives vs. **uniformly random** accessible negatives — on LeanDojo Benchmar
 | DPR training loop, experiment management, error analysis | Joel | `retrieval/`, `configs/`, `scripts/` |
 
 `retrieval/` reads `build_data.py`'s `processed/` files directly. What it relies
-on, the proposed format for accessible-premise pools, and how to run BM25
-through the shared evaluator are in
+on, how accessible-premise pools are computed, and how BM25 runs through the
+shared evaluator are in
 **[`docs/data_contract.md`](docs/data_contract.md)**.
 
 ## Layout
@@ -29,13 +29,14 @@ retrieval/
   losses.py      ReProver MSE loss (default) and multi-positive InfoNCE
   train.py       training loop: in-batch + 3 explicit negatives, warmup, bf16,
                  val-based checkpoint selection, resumable checkpoints
-  evaluate.py    rank all accessible premises: R@1, R@10, MRR + bootstrap CIs,
+  evaluate.py    rank accessible (or all) premises: R@1, R@10, MRR + bootstrap CIs,
                  seen/unseen-premise breakdown, same-file error rate
   analysis.py    paired comparison, diff-in-diff across splits,
                  model disagreements, results table across seeds
 configs/base.yaml   ReProver-style defaults      configs/smoke.yaml  tiny run
 scripts/run_grid.sh full {split} x {negatives} x {seed} grid + evaluation
 tests/              offline tests on synthetic data with a tiny random encoder
+bm25_eval.py        BM25 baseline through the shared evaluator -> results/bm25.json
 ```
 
 ## Setup
@@ -58,7 +59,7 @@ python -m retrieval.evaluate --run-dir runs_smoke/random__in_file__seed0 --part 
 
 # 2. one real run
 python -m retrieval.train --config configs/base.yaml --set data.split=novel_premises negatives.strategy=random seed=0
-python -m retrieval.evaluate --run-dir runs/novel_premises__random__seed0 --part test
+python -m retrieval.evaluate --run-dir runs/novel_premises__random__seed0 --part test --candidates both
 
 # 3. the whole ablation (resumes interrupted runs, skips finished ones)
 SEEDS="0 1 2" scripts/run_grid.sh
@@ -66,8 +67,12 @@ SEEDS="0 1 2" scripts/run_grid.sh
 
 Each run directory stores `config.yaml`, `env.json` (git commit, versions,
 GPU), `log.jsonl` (loss, lr, in-file fill rate, sec/step, validation metrics),
-`best/` and `last/` checkpoints, and `eval_<split>_<part>/` with
-`metrics.json` and `per_example.jsonl`.
+`best/` and `last/` checkpoints, and `eval_<split>_<part>/` (accessible premises)
+and `eval_<split>_<part>_allprem/` (all premises) with `metrics.json` and
+`per_example.jsonl`.
+
+BM25: `python bm25_eval.py` writes `results/bm25.json` and per-example results in
+`runs_bm25/`, which `analysis compare` accepts like any dense eval dir.
 
 ## Analysis
 
@@ -103,7 +108,11 @@ mode in-file negatives target) and `unseen_recall@10` / `seen_recall@10`
   the negative source is the only thing that differs.
 - If a file has no eligible in-file negative, the slot is filled uniformly and
   this is logged as `in_file_fill_rate` (report it in the paper).
-- Without scope-specific accessible sets, every premise is a candidate (the
-  proposal's fallback); this makes the task harder than ReProver's setting.
+- Validation and test rank each theorem's accessible premises (from
+  `processed/imports.json`, as ReProver does); `--candidates all` ranks all
+  158K premises instead. Training negatives are drawn from all premises unless
+  `data.accessible_negatives=true`.
+- Ties with wrong premises count against the positive (a constant scorer gets
+  recall 0, not 1).
 - `configs/base.yaml` values should be checked against ReProver's released
   retrieval config, and `max_steps` calibrated from `sec_per_step`.

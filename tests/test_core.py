@@ -122,3 +122,56 @@ def test_config_overrides(tmp_path):
     assert cfg.resolved_run_name() == "random__random__seed3"
     with pytest.raises(KeyError):
         load_config(None, ["train.nope=1"])
+
+
+def _graph_root(tmp_path):
+    """3 files: C imports B, B imports A; one theorem in C at line 10."""
+    from retrieval.data import write_jsonl
+    import json as _json
+    root = tmp_path / "g"
+    root.mkdir()
+    files = {"A": ".lake/packages/std/Std/A.lean", "B": "Mathlib/B.lean", "C": "Mathlib/C.lean",
+             "D": "Mathlib/D.lean"}
+    prem = [("a1", "A", 1), ("a2", "A", 5), ("b1", "B", 1), ("c_early", "C", 2),
+            ("c_late", "C", 50), ("d1", "D", 1)]
+    write_jsonl(root / "premises.jsonl", [
+        {"id": n, "full_name": n, "statement": f"theorem {n}", "file_path": files[f],
+         "start": [line, 1], "end": [line + 3, 10]} for n, f, line in prem])
+    (root / "imports.json").write_text(_json.dumps({
+        files["A"]: [], files["B"]: [files["A"]], files["C"]: [files["B"]], files["D"]: []}))
+    write_jsonl(root / "t.jsonl", [
+        {"state": "s", "positive_premise_ids": ["b1"], "file_path": files["C"], "theorem_start": [10, 1]},
+        # package-relative path, as LeanDojo stores theorems of dependencies
+        {"state": "s", "positive_premise_ids": ["a1"], "file_path": "Std/A.lean", "theorem_start": [5, 1]},
+    ])
+    return root
+
+
+def test_import_graph_pools(tmp_path):
+    root = _graph_root(tmp_path)
+    corpus = Corpus.load(root)
+    exs, _ = load_examples(root / "t.jsonl", corpus)
+    acc = AccessibleIndex.load(root, corpus)
+    names = lambda pool: sorted(corpus.name(i) for i in pool)
+    # transitive imports (a*, b1) + premises of C ending before line 10; not c_late, not d1
+    assert names(acc.get(exs[0])) == ["a1", "a2", "b1", "c_early"]
+    # Std/A.lean resolves to .lake/packages/std/Std/A.lean; a1 ends at line 4 < 5
+    assert names(acc.get(exs[1])) == ["a1"]
+    assert not acc.is_all_premises
+    assert AccessibleIndex.load(root, corpus, use_imports=False).get(exs[0]) is None
+    assert AccessibleIndex.everything().get(exs[0]) is None
+
+
+def test_ties_with_wrong_premises_count_against(data_root):
+    corpus, exs, _, _ = load(data_root, "test")
+    flat = evaluate_with_scorer(exs, lambda b: np.zeros((len(b), len(corpus))), corpus,
+                                AccessibleIndex.everything())
+    assert all(r["recall@10"] == 0.0 for r in flat)        # all tied -> ranked last, not first
+    assert all(min(r["pos_ranks"]) == len(corpus) - r["n_pos"] + 1 for r in flat)
+
+
+def test_candidate_settings(data_root):
+    from retrieval.evaluate import candidate_index, candidates_label
+    corpus = Corpus.load(data_root)
+    assert candidates_label(candidate_index("all", data_root, corpus)) == "all"
+    assert candidates_label(candidate_index("accessible", data_root, corpus)) == "accessible"

@@ -2,10 +2,13 @@
 
 Usage:
     python -m retrieval.evaluate --run-dir runs/random__in_file__seed0 --part test
+    python -m retrieval.evaluate --run-dir ... --part test --candidates both
     python -m retrieval.evaluate --checkpoint <dir> --data-root ... --split ... --out <dir>
 
 Writes `<out>/per_example.jsonl` (one line per step, for paired comparisons and
 error analysis) and `<out>/metrics.json` (means with bootstrap 95% CIs).
+`--candidates all` ranks every premise instead and writes `<out>_allprem`.
+Accessible pools come from processed/imports.json (see retrieval/data.py).
 """
 
 from __future__ import annotations
@@ -23,6 +26,24 @@ from .data import AccessibleIndex, Corpus, Example, load_examples, split_path, w
 from .metrics import bootstrap_mean_ci, recall_at_k, reciprocal_rank
 
 Scorer = Callable[[Sequence[Example]], "torch.Tensor | np.ndarray"]
+
+# candidate setting -> suffix of its output directory
+CANDIDATE_SETTINGS = {"accessible": "", "all": "_allprem"}
+
+
+def candidate_index(setting: str, data_root, corpus: Corpus) -> AccessibleIndex:
+    """`accessible`: pools from processed/ (imports.json / accessible.jsonl);
+    `all`: every premise is a candidate."""
+    if setting == "all":
+        return AccessibleIndex.everything()
+    if setting == "accessible":
+        return AccessibleIndex.load(data_root, corpus)
+    raise ValueError(f"unknown candidate setting {setting!r}")
+
+
+def candidates_label(accessible: AccessibleIndex) -> str:
+    """What metrics.json records: falls back to "all" when no pools exist."""
+    return "all" if accessible.is_all_premises else "accessible"
 
 
 class DenseScorer:
@@ -50,8 +71,15 @@ def rank_one(scores: torch.Tensor, ex: Example, pool: Optional[np.ndarray],
     pos = torch.as_tensor(ex.positive_ids, device=s.device)
     pos_scores = s[pos]
     accessible = torch.isfinite(pos_scores)
-    # 1 + number of candidates scored strictly higher (ties resolved optimistically).
-    ranks = (s.unsqueeze(0) > pos_scores.unsqueeze(1)).sum(1) + 1
+    # rank = 1 + candidates scored strictly higher + WRONG candidates tied with it.
+    # Ties with wrong premises count against the positive, so a scorer that gives
+    # everything the same score (BM25 with no shared terms, a collapsed encoder)
+    # ranks last, not first; ties between two positives do not penalize either.
+    is_pos = torch.zeros_like(s, dtype=torch.bool)
+    is_pos[pos] = True
+    higher = s.unsqueeze(0) > pos_scores.unsqueeze(1)
+    tied_wrong = (s.unsqueeze(0) == pos_scores.unsqueeze(1)) & ~is_pos.unsqueeze(0)
+    ranks = higher.sum(1) + tied_wrong.sum(1) + 1
     pos_ranks = [float(r) if ok else math.inf for r, ok in zip(ranks.tolist(), accessible.tolist())]
 
     n_cand = len(s) if pool is None else len(pool)
@@ -168,6 +196,9 @@ def main(argv=None):
     ap.add_argument("--out", help="output directory (default: <run-dir>/eval_<split>_<part>)")
     ap.add_argument("--no-seen-unseen", action="store_true",
                     help="skip the seen/unseen-premise breakdown (needs the train file)")
+    ap.add_argument("--candidates", default="accessible", choices=list(CANDIDATE_SETTINGS) + ["both"],
+                    help="rank accessible premises (default; writes <out>), all premises "
+                         "(writes <out>_allprem), or both, encoding the premises once")
     args = ap.parse_args(argv)
 
     cfg = load_config(str(Path(args.run_dir) / "config.yaml")) if args.run_dir else load_config()
@@ -183,18 +214,24 @@ def main(argv=None):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = DualEncoder.from_pretrained(str(ckpt), cfg.model.max_len).to(device)
     corpus = Corpus.load(data_root)
-    accessible = AccessibleIndex.load(data_root, corpus)
     examples, stats = load_examples(split_path(data_root, split, args.part), corpus, args.limit)
     print(f"{split}/{args.part}: {stats}", flush=True)
     train_pos = None if args.no_seen_unseen else train_positive_set(data_root, split, corpus)
 
-    per_ex, _ = evaluate_dense(model, corpus, examples, accessible, cfg.eval.batch_size,
-                               cfg.eval.premise_batch_size, cfg.eval.k_save, train_pos, progress=True)
-    metrics = summarize(per_ex, cfg.eval.n_boot, cfg.seed)
-    metrics.update({"checkpoint": str(ckpt), "split": split, "part": args.part, "data_stats": stats})
-    write_results(out, per_ex, metrics)
-    print(json.dumps({k: metrics[k] for k in ("recall@1", "recall@10", "mrr")}, indent=2))
-    print(f"wrote {out}")
+    settings = list(CANDIDATE_SETTINGS) if args.candidates == "both" else [args.candidates]
+    premise_emb = None
+    for setting in settings:
+        accessible = candidate_index(setting, data_root, corpus)
+        per_ex, premise_emb = evaluate_dense(model, corpus, examples, accessible, cfg.eval.batch_size,
+                                             cfg.eval.premise_batch_size, cfg.eval.k_save, train_pos,
+                                             premise_emb=premise_emb, progress=True)
+        metrics = summarize(per_ex, cfg.eval.n_boot, cfg.seed)
+        metrics.update({"checkpoint": str(ckpt), "split": split, "part": args.part,
+                        "candidates": candidates_label(accessible), "data_stats": stats})
+        out_s = Path(str(out) + CANDIDATE_SETTINGS[setting])
+        write_results(out_s, per_ex, metrics)
+        print(setting, json.dumps({k: metrics[k] for k in ("recall@1", "recall@10", "mrr")}, indent=2))
+        print(f"wrote {out_s}")
 
 
 if __name__ == "__main__":

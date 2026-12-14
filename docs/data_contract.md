@@ -3,14 +3,15 @@
 The file formats are defined by **[`DATA.md`](../DATA.md)** (Leo's
 `build_data.py`). `retrieval/` reads them as-is from `processed/` — nothing to
 convert. This page records exactly what the retriever relies on, and proposes
-the format for the one piece that is not built yet: accessible-premise pools.
+how accessible-premise pools are computed.
 
 ## What `retrieval/` reads
 
 | file | fields used |
 |---|---|
-| `processed/premises.jsonl` | `id` (must be unique), `full_name`, `statement` (encoder input; prefixed with `full_name :` if the name is not in it), `file_path` (in-file negatives) |
-| `processed/{random,novel_premises}/{train,val,test}.jsonl` | `state`, `positive_premise_ids`, `file_path`, `theorem` |
+| `processed/premises.jsonl` | `id` (must be unique), `full_name`, `statement` (encoder input; prefixed with `full_name :` if the name is not in it), `file_path` (in-file negatives), `end` (accessible pools) |
+| `processed/{random,novel_premises}/{train,val,test}.jsonl` | `state`, `positive_premise_ids`, `file_path`, `theorem`, `theorem_start` (accessible pools) |
+| `processed/imports.json` | file → directly imported files (accessible pools) |
 
 - **Premise ids are the Lean full names** (`id` from `premises.jsonl`;
   for the 46 duplicated names that is `name@file:line:col`). All outputs
@@ -24,26 +25,33 @@ the format for the one piece that is not built yet: accessible-premise pools.
 - An unknown premise id in a split file is a hard error (it means the files
   came from different builds).
 
-## Proposed: accessible-premise pools (not built yet)
+## Accessible-premise pools
 
-Until these exist, every premise is a candidate for both negative sampling
-and ranking (the proposal's fallback and DATA.md's instruction). To switch
-to scope-correct pools, the retriever accepts **either** of:
+`build_data.py` writes `processed/imports.json` (file → files it imports
+directly). When it exists, `AccessibleIndex.load` builds an `ImportGraph` and
+`get(example)` returns that theorem's pool: premises of all transitively
+imported files plus premises of its own file ending at or before
+`theorem_start` (ReProver's `get_accessible_premises`). Nothing is stored per
+theorem; pools are computed on demand and cached per file.
 
-1. **Per example** — add `"accessible_ids": [premise id, ...]` to a split line.
-   Simple, but lists are large (thousands of ids per tactic).
-2. **Shared by key** (recommended) — add `"accessible_key": "<key>"` to each
-   split line and write `processed/accessible.jsonl` with lines
-   `{"key": "<key>", "ids": [premise id, ...]}`.
+Where pools are used:
 
-A natural key is `"{file_path}:{theorem_start[0]}:{theorem_start[1]}"`: the
-pool is every premise in the transitive imports of `file_path` (from the raw
-`corpus.jsonl` `imports`) plus the premises in `file_path` whose `end` comes
-before `theorem_start`. All tactics of one theorem share a key, so the file
-stays small. Ids are the same string ids as in `premises.jsonl`.
+| place | default | switch |
+|---|---|---|
+| validation during training | accessible | (delete `imports.json` for all premises) |
+| `retrieval.evaluate` | accessible → `eval_<split>_<part>/` | `--candidates all` → `eval_<split>_<part>_allprem/`, `--candidates both` for both with one premise encoding |
+| training negatives | all premises | `data.accessible_negatives=true` |
 
-Nothing in `retrieval/` needs to change when this lands: if
-`accessible.jsonl` exists it is loaded automatically.
+`metrics.json` records `"candidates": "accessible" | "all"`, and
+`analysis table` keeps the two settings in separate rows.
+
+Explicit pools still work and take precedence over `imports.json`: an
+`accessible_ids` list on a split line, or an `accessible_key` into
+`processed/accessible.jsonl` (`{"key": ..., "ids": [...]}` lines).
+
+**Ties.** A positive's rank is 1 + (candidates scored strictly higher) +
+(wrong candidates scored *equal*). A flat scorer therefore ranks every positive
+last, not first; ties between two positives do not penalize either.
 
 ## Plugging in BM25 (or any other scorer)
 
@@ -53,18 +61,5 @@ scores over all premises in `premises.jsonl` line order (higher = better;
 non-accessible entries are masked for you). It returns the same per-example
 records as the dense model; save them with `retrieval.evaluate.write_results`
 and `summarize`, and `python -m retrieval.analysis compare` then works across
-BM25 and DPR runs. Sketch:
-
-```python
-from rank_bm25 import BM25Okapi
-from retrieval.data import Corpus, AccessibleIndex, load_examples, split_path
-from retrieval.evaluate import evaluate_with_scorer, summarize, write_results
-
-corpus = Corpus.load("processed")
-bm25 = BM25Okapi([tokenize(p.text()) for p in corpus.premises])
-exs, _ = load_examples(split_path("processed", "random", "test"), corpus)
-per_ex = evaluate_with_scorer(
-    exs, lambda b: np.stack([bm25.get_scores(tokenize(e.state)) for e in b]),
-    corpus, AccessibleIndex.load("processed", corpus))
-write_results("runs/bm25/eval_random_test", per_ex, summarize(per_ex))
-```
+BM25 and DPR runs. `bm25_eval.py` is the worked example: it does exactly this for both
+candidate settings (`candidate_index("accessible" | "all", ...)`).

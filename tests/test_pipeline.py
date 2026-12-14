@@ -48,4 +48,4 @@ def test_train_eval_resume_analyze(tmp_path, data_root, tiny_model_dir):
     d = analysis.did(eval_dirs["in_file"], eval_dirs["random"],
                      eval_dirs["in_file"], eval_dirs["random"], n_boot=50)
     assert abs(d["mrr"]["mean"]) < 1e-12
-    assert "| random | random | test | in_file |" in analysis.table(tmp_path / "runs")
+    assert "| random | random | test | accessible | in_file |" in analysis.table(tmp_path / "runs")
