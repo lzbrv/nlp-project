@@ -23,3 +23,6 @@ runs_bm25/
 venv/
 .pytest_cache/
 .DS_Store
+
+# Private notes about the lab server (hostnames, usernames, policies); never push
+lab_server/

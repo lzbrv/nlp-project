@@ -161,6 +161,9 @@ def train(cfg: Config, resume: bool = False, max_steps_override: Optional[int] =
 
     start_from = run_dir / "last" if resume and (run_dir / "last").exists() else cfg.model.name
     model = DualEncoder.from_pretrained(str(start_from), cfg.model.max_len).to(device)
+    if tc.grad_checkpointing and getattr(model.encoder, "supports_gradient_checkpointing", False):
+        model.encoder.gradient_checkpointing_enable(
+            gradient_checkpointing_kwargs={"use_reentrant": False})
     model.train()
 
     sampler = NegativeSampler(corpus, cfg.negatives.strategy, cfg.negatives.num_negatives,
