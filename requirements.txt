@@ -3,4 +3,5 @@ transformers>=4.38,<5
 numpy
 pyyaml
 pytest
-rank_bm25          # BM25 baseline
+scipy              # BM25 baseline (bm25_eval.py)
+scikit-learn

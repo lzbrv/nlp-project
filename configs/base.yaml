@@ -9,6 +9,7 @@ data:
   split: random            # random | novel_premises
   max_train_examples: null
   val_limit: 2000          # val steps used for checkpoint selection
+  accessible_negatives: false  # true = sample negatives from accessible premises only
 model:
   name: google/byt5-small
   max_len: 1024            # bytes; lower (e.g. 512) if you hit OOM
@@ -27,6 +28,7 @@ train:
   temperature: 0.05        # only used by infonce
   grad_clip: 1.0
   bf16: true
+  grad_checkpointing: true  # saves memory (needed on 16-24 GB GPUs); ~30% slower per step
   num_workers: 4
   log_every: 50
   eval_every: 5000

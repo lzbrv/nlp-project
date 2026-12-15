@@ -15,6 +15,8 @@ Outputs (in processed/):
   random/{train,val,test}.jsonl     one line per tactic with >= 1 located premise
   novel_premises/{train,val,test}.jsonl
   sample_1000.jsonl                 first 1000 lines of random/train.jsonl (for Joel)
+  imports.json                      file path -> paths it imports directly (gives each
+                                    theorem's accessible premises; see retrieval/data.py)
   stats.json                        counts for the milestone's Data section
 
 Each example line has:
@@ -50,9 +52,11 @@ stats = {}
 # ---------------------------------------------------------------------------
 print("Reading corpus.jsonl ...")
 raw = []  # (full_name, code, path, start, end)
+imports = {}  # path -> paths it imports directly (every corpus file, even with no premises)
 with open(f"{ROOT}/corpus.jsonl", encoding="utf-8") as f:
     for line in f:
         file_entry = json.loads(line)
+        imports[file_entry["path"]] = file_entry["imports"]
         for p in file_entry["premises"]:
             raw.append((p["full_name"], p["code"], file_entry["path"],
                         tuple(p["start"]), tuple(p["end"])))
@@ -93,6 +97,13 @@ stats["premises"] = {
     "files": len(by_file),
     "duplicate_full_names_suffixed": len(duplicates),
 }
+
+missing_imports = sorted({i for deps in imports.values() for i in deps if i not in imports})
+if missing_imports:
+    raise SystemExit(f"Stopping: imported files missing from the corpus, e.g. {missing_imports[:5]}")
+with open(f"{OUT}/imports.json", "w", encoding="utf-8") as f:
+    json.dump(imports, f, ensure_ascii=False)
+print(f"  wrote {OUT}/imports.json ({len(imports)} files)")
 
 
 def locate(def_path, def_pos):

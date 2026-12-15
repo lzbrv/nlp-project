@@ -92,17 +92,20 @@ def did(ra, rb, na, nb, n_boot=1000, seed=0) -> dict:
 
 
 def table(runs_root) -> str:
-    """Markdown table: rows = (eval split, strategy), mean ± sd over seeds."""
+    """Markdown table: rows = (eval split, candidates, strategy), mean ± sd over seeds."""
     import yaml
     groups = defaultdict(list)
     for mpath in sorted(Path(runs_root).glob("*/eval_*/metrics.json")):
         run = mpath.parent.parent
         cfg = yaml.safe_load((run / "config.yaml").read_text())
         m = json.loads(mpath.read_text())
-        key = (cfg["data"]["split"], m.get("split"), m.get("part"), cfg["negatives"]["strategy"])
+        # metrics.json files written before accessible pools existed ranked all premises
+        key = (cfg["data"]["split"], m.get("split"), m.get("part"), m.get("candidates", "all"),
+               cfg["negatives"]["strategy"])
         groups[key].append(m)
-    lines = ["| train split | eval split | part | negatives | seeds | R@1 | R@10 | MRR | unseen R@10 |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| train split | eval split | part | candidates | negatives | seeds | R@1 | R@10 | MRR "
+             "| unseen R@10 |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for key, ms in sorted(groups.items()):
         def cell(name):
             vals = [m[name]["mean"] for m in ms if name in m]

@@ -30,6 +30,19 @@ The raw data and `processed/` are in `.gitignore` (too large for git). Regenerat
 | `theorem` | Full name of the theorem being proved |
 | `theorem_start` | `[line, col]` where the theorem starts (for accessibility) |
 
+### `imports.json` — which files each file imports
+
+`{file_path: [file paths it imports directly]}` for all 5,042 corpus files
+(including files that define no premises). `retrieval/data.py` (`ImportGraph`)
+turns this into each theorem's **accessible premises**, as ReProver does:
+every premise in the transitive imports of the theorem's file, plus the
+premises of that file that end at or before `theorem_start`. Pools are computed
+on the fly because storing them would take gigabytes. On val/test the median
+pool is ~60K of the 158K premises, and **every** used premise lies inside its
+pool (0 of ~30K outside). Theorem files of dependency packages are stored
+package-relative (`Std/Logic.lean`, ~4% of `random` examples) and are mapped
+to the corpus path (`.lake/packages/std/Std/Logic.lean`).
+
 ### `sample_1000.jsonl`
 
 First 1,000 lines of `random/train.jsonl`, for building and debugging the training loop.
@@ -52,7 +65,18 @@ All preprocessing counts (for the Data section of the writeup).
 | random | 135,415 | 2,458 | 2,393 |
 | novel_premises | 131,957 | 4,174 | 4,135 |
 
-## Not built yet
+## BM25 baseline
 
-- Accessible-premise candidate pools (needed for evaluation). Until then, sample training negatives from all premises.
-- Shared metrics function (R@1, R@10, MRR) and the BM25 baseline.
+`python bm25_eval.py` (~2 min on a laptop) scores premises with our own
+Okapi BM25 and evaluates them with the shared evaluator in `retrieval/evaluate.py`,
+so BM25 and the dense models share metrics, tie handling, bootstrap CIs, the
+seen/unseen split and the same-file error rate. Summary: `results/bm25.json`.
+Per-example results: `runs_bm25/eval_<split>_test/` (accessible premises) and
+`runs_bm25/eval_<split>_test_allprem/` (all premises).
+
+| candidates | split | R@1 | R@10 | MRR |
+|---|---|---|---|---|
+| accessible | random | 4.0 | 13.0 | 0.122 |
+| accessible | novel_premises | 4.8 | 14.1 | 0.131 |
+| all | random | 1.3 | 9.8 | 0.069 |
+| all | novel_premises | 1.9 | 10.8 | 0.079 |
