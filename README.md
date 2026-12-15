@@ -65,6 +65,15 @@ python -m retrieval.evaluate --run-dir runs/novel_premises__random__seed0 --part
 SEEDS="0 1 2" scripts/run_grid.sh
 ```
 
+### On Colab
+
+[`notebooks/colab_train.ipynb`](notebooks/colab_train.ipynb) does all of the above on a
+Colab GPU with checkpoints on Google Drive: setup, a learning check, step-time
+calibration, the grid (resumable after disconnects) and the analysis.
+[Open in Colab](https://colab.research.google.com/github/lzbrv/nlp-project/blob/main/notebooks/colab_train.ipynb)
+(before the accessible-pools PR is merged:
+[branch version](https://colab.research.google.com/github/lzbrv/nlp-project/blob/leo/accessible-pools-bm25/notebooks/colab_train.ipynb)).
+
 Each run directory stores `config.yaml`, `env.json` (git commit, versions,
 GPU), `log.jsonl` (loss, lr, in-file fill rate, sec/step, validation metrics),
 `best/` and `last/` checkpoints, and `eval_<split>_<part>/` (accessible premises)
