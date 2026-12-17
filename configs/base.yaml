@@ -1,7 +1,7 @@
 # Defaults follow ReProver's retriever where known; the rest are our choices.
-# Double-check lr / warmup / max_len against the ReProver repo's retrieval
-# config before the real runs, and calibrate max_steps from sec_per_step in
-# log.jsonl so each run fits the ~5-7 GPU-hour budget per run.
+# The report's runs override some of these on the command line (InfoNCE loss,
+# calibrated max_steps / warmup / eval cadence); see "Reproducing the report"
+# in README.md. Each run's effective config is saved to runs/<run>/config.yaml.
 seed: 0
 output_dir: runs
 data:
@@ -24,7 +24,7 @@ train:
   weight_decay: 0.0
   warmup_steps: 2000
   max_steps: 40000
-  loss: mse                # mse = ReProver's objective; infonce also available
+  loss: mse                # mse = ReProver's objective; the report uses infonce (mse stalled)
   temperature: 0.05        # only used by infonce
   grad_clip: 1.0
   bf16: true

@@ -2,7 +2,6 @@ import math
 
 import numpy as np
 import pytest
-import torch
 
 from retrieval.config import load_config
 from retrieval.data import AccessibleIndex, Corpus, load_examples, split_path
